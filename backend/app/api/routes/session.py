@@ -10,7 +10,7 @@ from pydantic import BaseModel
 from backend.app.core import interview_flow
 from backend.app.core.auth import get_optional_user
 from backend.app.core.db_ops import create_session_record, update_session_status
-from backend.app.core.rate_limit import check_rate_limit
+from backend.app.core.rate_limit import check_rate_limit, get_rate_limit_int
 from backend.app.core.validation import validate_session_id
 from backend.app.models.session import SessionStatus
 
@@ -33,8 +33,8 @@ async def create_session(request: Request, user: dict = Depends(get_optional_use
     allowed = await check_rate_limit(
         client_ip,
         "session_create",
-        max_requests=10,
-        window_seconds=3600,
+        max_requests=get_rate_limit_int("SESSION_CREATE_RATE_LIMIT", 10),
+        window_seconds=get_rate_limit_int("SESSION_CREATE_RATE_WINDOW_SECONDS", 3600),
     )
     if not allowed:
         raise HTTPException(

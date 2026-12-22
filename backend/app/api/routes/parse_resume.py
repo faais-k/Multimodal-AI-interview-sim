@@ -49,7 +49,7 @@ SECTION_PATTERNS = {
         re.IGNORECASE,
     ),
     "projects": re.compile(
-        r"^\s*(projects?|personal projects?|academic projects?|key projects?|side projects?|portfolio|notable projects)\s*$",
+        r"^\s*(projects?|personal projects?|academic projects?|key projects?|side projects?|portfolio|notable projects|selected projects?|software projects?|technical projects?|engineering projects?|major projects?)\s*$",
         re.IGNORECASE,
     ),
     "certifications": re.compile(
@@ -802,6 +802,13 @@ SKILLS_LIST = [
 # ── Section splitter ──────────────────────────────────────────────────────────
 
 
+def _normalize_heading(line: str) -> str:
+    """Strip markdown/numbering prefixes and trailing punctuation from headings."""
+    cleaned = re.sub(r"^[\s#*\-•▸▹·\d.)]+", "", line.strip())
+    cleaned = re.sub(r"[\s:_\-–—=]+$", "", cleaned)
+    return cleaned.strip()
+
+
 def split_sections(text: str) -> dict:
     lines = text.splitlines()
     sections: dict = {
@@ -816,13 +823,14 @@ def split_sections(text: str) -> dict:
     }
     current = "_header"
     for line in lines:
-        stripped = line.strip()
+        stripped = _normalize_heading(line)
         matched = False
-        for sec, pat in SECTION_PATTERNS.items():
-            if pat.match(stripped):
-                current = sec
-                matched = True
-                break
+        if stripped and len(stripped) <= 50:
+            for sec, pat in SECTION_PATTERNS.items():
+                if pat.match(stripped):
+                    current = sec
+                    matched = True
+                    break
         if not matched:
             sections.setdefault(current, []).append(line)
     return sections
@@ -830,31 +838,114 @@ def split_sections(text: str) -> dict:
 
 # ── Extractors ────────────────────────────────────────────────────────────────
 
+_NON_NAME_WORDS = {
+    "summary",
+    "objective",
+    "profile",
+    "skills",
+    "technical",
+    "core",
+    "competencies",
+    "experience",
+    "work",
+    "employment",
+    "education",
+    "academic",
+    "projects",
+    "project",
+    "selected",
+    "personal",
+    "certifications",
+    "resume",
+    "curriculum",
+    "vitae",
+    "cv",
+    "email",
+    "phone",
+    "portfolio",
+    "contact",
+    "software",
+    "backend",
+    "frontend",
+    "fullstack",
+    "engineer",
+    "developer",
+    "scientist",
+    "analyst",
+    "architect",
+    "manager",
+    "consultant",
+    "intern",
+    "student",
+    "lead",
+    "senior",
+    "junior",
+    "data",
+    "machine",
+    "learning",
+    "stack",
+    "tech",
+    "languages",
+    "tools",
+}
+
 
 def extract_name(text: str) -> Optional[str]:
-    for line in text.splitlines()[:15]:
-        line = line.strip()
-        if not line or len(line) > 50:
+    for raw_line in text.splitlines()[:15]:
+        line = raw_line.strip()
+        if not line or len(line) > 120:
             continue
-        if any(c in line for c in ["@", "http", "www", "|", "+", "©"]):
+        # Support pipe, bullet, middle-dot, dash, and comma separated headers
+        head = re.split(r"\s*[|•·—–,]\s*", line, maxsplit=1)[0].strip()
+        if not head or len(head) > 50:
             continue
-        if re.search(r"https?://", line, re.IGNORECASE):
+        if any(c in head for c in ["@", "http", "www", "+", "©", ":"]):
             continue
-        if "linkedin.com" in line.lower() or "github.com" in line.lower():
+        if re.search(r"\d", head):
             continue
-        if re.search(r"\d{4,}", line):
+        words = head.split()
+        if not (2 <= len(words) <= 4):
             continue
-        words = line.split()
-        cap_words = [w for w in words if w and w[0].isupper() and w.isalpha()]
-        if 1 <= len(cap_words) <= 4 and 2 <= len(words) <= 5:
-            return " ".join(words[:4])
+        if not all(w.isalpha() for w in words):
+            continue
+        if any(w.lower() in _NON_NAME_WORDS for w in words):
+            continue
+        if all(w[0].isupper() for w in words):
+            return head.title() if head.isupper() else " ".join(words)
     return None
 
 
-def extract_skills(text: str, skills_section: str = "") -> List[str]:
-    combined = (skills_section + " " + text).lower()
+_URL_FRAGMENT_SKILLS = {"http", "https", "www", "com", "org", "net", "io"}
+
+
+def _clean_text_for_skills(raw: str, candidate_name: Optional[str] = None) -> str:
+    # Strip emails before bare domains so local-parts (e.g. foo.github@example.com) are removed whole.
+    cleaned = re.sub(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b", " ", raw or "")
+    cleaned = re.sub(r"(?:https?://|www\.)\S+", " ", cleaned, flags=re.IGNORECASE)
+    cleaned = re.sub(
+        r"\b[A-Za-z0-9-]+(?:\.(?:com|org|net|io|dev|edu|gov|co|in|app))(?:/\S*)?",
+        " ",
+        cleaned,
+        flags=re.IGNORECASE,
+    )
+    cleaned = PHONE_RE.sub(" ", cleaned)
+    if candidate_name:
+        for tok in re.findall(r"[A-Za-z]+", candidate_name):
+            if len(tok) >= 2:
+                cleaned = re.sub(rf"\b{re.escape(tok)}\b", " ", cleaned, flags=re.IGNORECASE)
+    return cleaned
+
+
+def extract_skills(
+    text: str, skills_section: str = "", candidate_name: Optional[str] = None
+) -> List[str]:
+    cleaned_text = _clean_text_for_skills(text, candidate_name=candidate_name)
+    cleaned_skills = _clean_text_for_skills(skills_section, candidate_name=candidate_name)
+    combined = (cleaned_skills + " " + cleaned_text).lower()
     found: set = set()
     for skill in sorted(SKILLS_LIST, key=len, reverse=True):
+        if skill in _URL_FRAGMENT_SKILLS:
+            continue
         pattern = r"(?<![a-zA-Z0-9+#])" + re.escape(skill) + r"(?![a-zA-Z0-9+#])"
         if re.search(pattern, combined):
             found.add(skill)
@@ -868,25 +959,11 @@ def _contains_edu_keywords(text: str) -> bool:
 
 
 def _is_section_header(text: str) -> bool:
-    """Check if text looks like a section header (EDUCATION, EXPERIENCE, etc.)."""
-    section_headers = [
-        "education",
-        "experience",
-        "work",
-        "employment",
-        "internship",
-        "certifications",
-        "skills",
-        "languages",
-        "interests",
-        "references",
-        "academic",
-        "publications",
-        "awards",
-        "achievements",
-    ]
-    text_clean = re.sub(r"[^\w]", "", text.lower())
-    return any(header in text_clean for header in section_headers)
+    """Check if a short line is an actual section header (not substring in prose)."""
+    normalized = _normalize_heading(text)
+    if not normalized or len(normalized) > 45 or len(normalized.split()) > 5:
+        return False
+    return any(pat.match(normalized) for pat in SECTION_PATTERNS.values())
 
 
 def _is_likely_project(text: str) -> bool:
@@ -1028,8 +1105,12 @@ def _is_project_title(line: str) -> bool:
     ]
     has_tech = any(term in line_lower for term in tech_terms)
 
-    # Title indicators: multiple capitalized words OR tech stack present
+    # Title indicators: multiple capitalized words, pipe/dash/paren stack, short standalone name, or tech stack
     if len(cap_words) >= 2:
+        return True
+    if re.search(r"[|—–]", line) and len(words) <= 15:
+        return True
+    if re.match(r"^[A-Z][A-Za-z0-9_.\-]{2,35}(?:\s*\([^)]{2,60}\))?$", line):
         return True
     if has_tech and len(words) <= 15:  # Tech stack lines are usually short
         return True
@@ -1545,14 +1626,15 @@ def build_parsed_schema(filename: str, raw_text: str) -> dict:
     )[:3]
     links = extract_links(raw_text)
 
+    extracted_name = extract_name(raw_text)
     return {
         "filename": filename,
-        "name": extract_name(raw_text),
+        "name": extracted_name,
         "email": email_match.group(0) if email_match else None,
         "phones": sorted(phones),
         "linkedin": links["linkedin"],
         "github": links["github"],
-        "skills": extract_skills(raw_text, skills_section),
+        "skills": extract_skills(raw_text, skills_section, candidate_name=extracted_name),
         "education": extract_education(raw_text, edu_section),
         "projects": extract_projects(raw_text, proj_section),
         "experience_section": exp_section[:1000],

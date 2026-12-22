@@ -29,12 +29,12 @@ pinned: true
 It is built like a real deployment target, not just a notebook demo:
 
 - 🔭 Resume-aware interview generation with personalized question plans
-- 🎙️ Audio answer support through `faster-whisper`
-- 🧠 Hybrid scoring with semantic similarity plus LLM evaluation
+- 🎙️ Audio answer transcription through `faster-whisper` (question playback uses browser Web Speech API `speechSynthesis` in `Interview.jsx`; there is **no** backend TTS service)
+- 🧠 Hybrid scoring with semantic similarity plus optional LLM evaluation
 - 🔁 Multi-provider AI gateway with retry, timeout, and fallback routing
 - 🧍 Camera/posture and anti-cheat signals from the browser
 - 📊 Analytics, reports, Prometheus metrics, and request tracing
-- 🧱 MongoDB-backed interview state machine with refresh-safe recovery
+- 🧱 MongoDB-backed interview state machine with refresh-safe recovery and flat-file fallback
 - 🚀 Docker backend for Hugging Face Spaces and Vercel frontend deployment
 
 ---
@@ -120,6 +120,28 @@ The scoring system is designed to stay useful even when external AI calls fail. 
 
 ---
 
+## 📊 Evaluation and Known Limitations (December 2026)
+
+All figures below come from offline automated runs on branch `fix/audit-hardening` (see [`docs/AUDIT_FIX_LOG.md`](docs/AUDIT_FIX_LOG.md) and [`docs/ROADMAP.md`](docs/ROADMAP.md)). No production readiness, live-integration proof, or zero-vulnerability claims are made.
+
+| Check | Result | Notes / Scope |
+|---|---|---|
+| **Backend unit/integration tests** | **`79/79` passed** | Offline (`GROQ_API_KEY`, `HF_TOKEN`, `MONGODB_URL` unset) |
+| **Backend line coverage** | **`52%`** (`3,948` stmts) | Up from `27%` baseline (`33` tests) |
+| **Resume parser multi-layout (synthetic, T5)** | **`42/42` across 7 layouts** | Synthetic plain-text templates (`test_parse_resume_layouts.py`), **not** real-world PDF accuracy (was `12/42` name, `10/42` projects) |
+| **Prompt-injection detector (synthetic, T5)** | **`31/32` caught, `0/32` FP** (`FPR=0.0%`) | Deterministic offline **heuristic only** (`prompt_safety.py`), **not** a security guarantee against adaptive attacks |
+| **Complexity hotspots (`radon cc`)** | `aggregate_scores` `110→22`, `generate_analytics` `67→<11`, `decide_next_question` `44→15` | Locked with end-to-end characterization tests |
+| **`pip-audit -r requirements.txt`** | **`45 → 13` unique advisories** | Remaining: `transformers==4.55.4` (`11`), `accelerate==1.6.0` (`1`), `pillow==13.0.0` (`1`) — see [`docs/ROADMAP.md`](docs/ROADMAP.md) |
+| **Human-labeled scoring / real-speech WER / live LLM** | **Not yet measured** | See [`docs/ROADMAP.md`](docs/ROADMAP.md) |
+
+**Additional operational caveats:**
+- **Rate limiting** (`rate_limit.py`) is in-memory and **per process** (not shared across multiple workers or replicas).
+- **CORS** defaults strictly to `http://localhost:5173` and `http://127.0.0.1:5173` (no wildcard `*`). Set `CORS_ORIGINS` (or legacy `ALLOWED_ORIGINS`) in production.
+- **TTS:** Question audio playback relies on the browser Web Speech API; backend TTS is **not implemented**.
+- **Async ML offload (`IS-13`):** `score_text.py` delegates blocking embedding/LLM calls via `asyncio.to_thread`; single-worker CPU throughput remains CPU-bound.
+
+---
+
 ## ⚡ Quick Start
 
 ### 1. Backend
@@ -127,8 +149,8 @@ The scoring system is designed to stay useful even when external AI calls fail. 
 ```bash
 python -m venv venv
 source venv/Scripts/activate
-pip install -r requirements.txt
-uvicorn backend.app.main:app --host 0.0.0.0 --port 7860 --workers 1
+pip install -r requirements.txt -c constraints.txt
+uvicorn backend.app.main:app --host 127.0.0.1 --port 7860 --workers 1
 ```
 
 API docs will be available at:
@@ -164,7 +186,15 @@ MONGODB_URL=mongodb://localhost:27017
 MONGODB_DB=ai_interview_sim
 HF_TOKEN=hf_your_token_here
 HF_API_MODEL=Qwen/Qwen2.5-72B-Instruct
-ALLOWED_ORIGINS=http://localhost:5173
+HF_LLM_REVISION= # Required 40-char commit SHA for local GPU LLM downloads
+CORS_ORIGINS=http://localhost:5173
+SESSION_RETENTION_HOURS=48
+SESSION_CREATE_RATE_LIMIT=10
+SESSION_CREATE_RATE_WINDOW_SECONDS=3600
+SCORE_TEXT_RATE_LIMIT=60
+SCORE_TEXT_RATE_WINDOW_SECONDS=60
+ADMIN_SECRET=set_a_strong_secret
+CLEANUP_SECRET=set_a_strong_secret
 FIREBASE_SERVICE_ACCOUNT='{"type":"service_account"}'
 ```
 

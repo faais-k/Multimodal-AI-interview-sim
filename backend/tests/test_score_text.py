@@ -45,7 +45,7 @@ def test_check_cheating_sync_repetitive_spam():
 
 
 def test_check_cheating_sync_legitimate_answer():
-    """A genuine distinct answer must not trigger anti-cheat."""
+    """A genuine distinct answer returns a structured non-cheating dict (never None)."""
     question = "Can you explain how B-Tree indexes work in PostgreSQL?"
     answer = (
         "In PostgreSQL, a B-Tree index maintains a self-balancing tree structure. "
@@ -54,7 +54,10 @@ def test_check_cheating_sync_legitimate_answer():
     )
 
     result = _check_cheating_sync(question, answer)
-    assert result is None
+    assert isinstance(result, dict)
+    assert result["is_cheating"] is False
+    assert result["is_injection"] is False
+    assert result["heuristic"] is True
 
 
 def test_load_plan_missing_session():

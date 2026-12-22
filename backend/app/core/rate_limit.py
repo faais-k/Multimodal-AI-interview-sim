@@ -1,16 +1,29 @@
 """
-Simple in-memory per-session, per-endpoint rate limiter.
+Simple in-memory per-session / per-IP, per-endpoint rate limiter.
 
-Uses a sliding window approach. Safe for single-process deployments.
-Not shared across multiple uvicorn workers — acceptable for this use case.
+IMPORTANT: Limits are stored in process memory and are NOT shared across
+multiple uvicorn/gunicorn workers or container replicas. Use Redis or an
+API gateway rate limiter for multi-process or multi-instance deployments.
 """
 
 import asyncio
+import os
 from collections import defaultdict
 from datetime import datetime, timedelta
 
 _request_counts: dict = defaultdict(list)
 _rate_lock: asyncio.Lock | None = None
+
+
+def get_rate_limit_int(env_name: str, default: int, minimum: int = 1) -> int:
+    """Read a positive integer rate-limit setting from env with safe fallback."""
+    raw = os.getenv(env_name, "").strip()
+    if not raw:
+        return default
+    try:
+        return max(minimum, int(raw))
+    except ValueError:
+        return default
 
 
 def _get_rate_lock() -> asyncio.Lock:

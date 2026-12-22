@@ -58,31 +58,25 @@ logger = _setup_logging()
 
 def get_cors_origins() -> Tuple[list, Optional[str]]:
     """
-    Get CORS allowed origins from environment variable or deployment defaults.
+    Get CORS allowed origins from environment variable or safe local defaults.
 
-    Set ALLOWED_ORIGINS to a comma-separated list of exact origin URLs.
-    Example: ALLOWED_ORIGINS=https://my-app.vercel.app,https://my-space.hf.space
+    Set CORS_ORIGINS (preferred) or ALLOWED_ORIGINS (legacy) to a comma-separated
+    list of exact origin URLs, e.g. CORS_ORIGINS=https://my-app.vercel.app.
+    Wildcard "*" is never included in the default origins.
     """
-    env_origins = os.getenv("ALLOWED_ORIGINS", "").strip()
+    env_origins = (os.getenv("CORS_ORIGINS") or os.getenv("ALLOWED_ORIGINS") or "").strip()
 
     if env_origins:
         origins = [o.strip() for o in env_origins.split(",") if o.strip()]
         if origins:
             return origins, None
 
-    # Deployment on Hugging Face Spaces connecting to Vercel:
-    # Allow vercel.app domains via regex and localhost for testing.
-    # Fallback to "*" for token-authenticated endpoints (allow_credentials=False).
-    vercel_regex = r"^https:\/\/.*\.vercel\.app$"
     default_origins = [
-        "https://ascent-intrv.vercel.app",
         "http://localhost:5173",
-        "http://localhost:3000",
         "http://127.0.0.1:5173",
-        "*",
     ]
-    logger.info("Using default CORS origins for Vercel and local environments.")
-    return default_origins, vercel_regex
+    logger.info("Using default local dev CORS origins (no wildcard).")
+    return default_origins, None
 
 
 @asynccontextmanager
@@ -96,20 +90,30 @@ async def lifespan(app: FastAPI):
 
     init_firebase()
 
-    # ── Diagnostic Route Logging ──────────────────────────────────────────
+    # ── Diagnostic Route Logging (handles FastAPI 0.168+ _IncludedRouter) ──
+    def _iter_routes(routes, prefix: str = ""):
+        for route in routes:
+            path = getattr(route, "path", None)
+            if path is not None:
+                yield f"{prefix}{path}", getattr(route, "methods", ["GET"])
+            elif hasattr(route, "original_router"):
+                ctx = getattr(route, "include_context", None)
+                sub_prefix = prefix + (getattr(ctx, "prefix", "") or "")
+                yield from _iter_routes(route.original_router.routes, sub_prefix)
+
     logger.info("Listing all registered routes:")
-    for route in app.routes:
-        methods = getattr(route, "methods", ["GET"])
-        logger.info(f"Route: {route.path} | Methods: {list(methods)}")
+    for path, methods in _iter_routes(app.routes):
+        logger.info(f"Route: {path} | Methods: {list(methods)}")
     # ──────────────────────────────────────────────────────────────────────
 
     try:
-        from backend.app.api.routes.cleanup import cleanup_old_sessions
+        from backend.app.api.routes.cleanup import cleanup_old_sessions, get_session_retention_hours
 
-        result = await cleanup_old_sessions(max_age_hours=48, internal=True)
+        retention_hours = get_session_retention_hours()
+        result = await cleanup_old_sessions(max_age_hours=retention_hours, internal=True)
         logger.info(
-            f"Startup cleanup: deleted {result['deleted']} old sessions, "
-            f"skipped {result['skipped']}"
+            f"Startup cleanup (retention={retention_hours}h): deleted {result['deleted']} "
+            f"old sessions, skipped {result['skipped']}"
         )
     except Exception as e:
         logger.warning(f"Startup cleanup failed (non-fatal): {e}")

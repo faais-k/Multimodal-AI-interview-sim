@@ -56,13 +56,36 @@ GPU_AVAILABLE = _detect_gpu()
 _SENTENCE_MODEL_GPU = "sentence-transformers/all-mpnet-base-v2"
 _SENTENCE_MODEL_CPU = "sentence-transformers/all-MiniLM-L6-v2"
 SENTENCE_MODEL_NAME = _SENTENCE_MODEL_GPU if GPU_AVAILABLE else _SENTENCE_MODEL_CPU
+_SENTENCE_MODEL_REVISIONS = {
+    _SENTENCE_MODEL_CPU: os.getenv(
+        "HF_EMBED_REVISION_CPU", "1110a243fdf4706b3f48f1d95db1a4f5529b4d41"
+    ),
+    _SENTENCE_MODEL_GPU: os.getenv(
+        "HF_EMBED_REVISION_GPU", "e8c3b32edf5434bc2275fc9bab85f82640a19130"
+    ),
+}
 
 _ASR_MODEL_GPU = "Systran/faster-whisper-large-v3-turbo"
 _ASR_MODEL_CPU = "Systran/faster-whisper-tiny"
 ASR_MODEL_NAME = _ASR_MODEL_GPU if GPU_AVAILABLE else _ASR_MODEL_CPU
 
 LLM_MODEL_ID = "Qwen/Qwen2.5-7B-Instruct"
+HF_LLM_REVISION = os.getenv("HF_LLM_REVISION", "").strip()
 _HF_API_MODEL = os.getenv("HF_API_MODEL", "Qwen/Qwen2.5-7B-Instruct")
+
+
+def _resolve_llm_revision() -> Optional[str]:
+    rev = os.getenv("HF_LLM_REVISION", HF_LLM_REVISION).strip()
+    if rev:
+        return rev
+    if os.getenv("HF_ALLOW_UNPINNED_MODELS", "false").lower() == "true":
+        return None
+    raise RuntimeError(
+        "HF_LLM_REVISION must be set to a pinned commit SHA before downloading local LLM weights "
+        "(or set HF_ALLOW_UNPINNED_MODELS=true explicitly)."
+    )
+
+
 _HF_TOKEN = os.getenv("HF_TOKEN", "")
 
 _GROQ_API_KEY = os.getenv("GROQ_API_KEY", "").strip()
@@ -130,7 +153,10 @@ def load_sentence_model() -> None:
                 print(f"📥 Loading SentenceTransformer ({SENTENCE_MODEL_NAME})…")
                 from sentence_transformers import SentenceTransformer
 
-                _sentence_model = SentenceTransformer(SENTENCE_MODEL_NAME)
+                _sentence_model = SentenceTransformer(
+                    SENTENCE_MODEL_NAME,
+                    revision=_SENTENCE_MODEL_REVISIONS.get(SENTENCE_MODEL_NAME),
+                )
                 print(f"✅ SentenceTransformer ready ({SENTENCE_MODEL_NAME})")
 
 
@@ -287,16 +313,19 @@ def load_llm_model():
                     bnb_4bit_quant_type="nf4",
                 )
 
+                llm_revision = _resolve_llm_revision()
                 tokenizer = AutoTokenizer.from_pretrained(
                     LLM_MODEL_ID,
-                    trust_remote_code=True,
+                    revision=llm_revision,
+                    trust_remote_code=False,
                 )
 
                 model = AutoModelForCausalLM.from_pretrained(
                     LLM_MODEL_ID,
+                    revision=llm_revision,
                     quantization_config=quant_config,
                     device_map="auto",
-                    trust_remote_code=True,
+                    trust_remote_code=False,
                 )
                 model.eval()
 
@@ -318,7 +347,9 @@ def load_llm_model():
             # ── CPU path: use Groq API or HF Inference API ───────────────
             groq_key = os.getenv("GROQ_API_KEY", "").strip() or _GROQ_API_KEY
             if groq_key:
-                print(f"⚡ CPU mode — LLM inference via Groq Cloud ({os.getenv('GROQ_MODEL', _GROQ_MODEL)})")
+                print(
+                    f"⚡ CPU mode — LLM inference via Groq Cloud ({os.getenv('GROQ_MODEL', _GROQ_MODEL)})"
+                )
                 _llm_model = _API_PROXY
                 _llm_tokenizer = None
                 _llm_mode = "api"
@@ -360,7 +391,12 @@ def _groq_api_generate(
 
     primary_model = os.getenv("GROQ_MODEL", "").strip() or _GROQ_MODEL or "qwen/qwen3.8-27b"
     candidate_models = [primary_model]
-    for alt in ["qwen/qwen3.8-27b", "openai/gpt-oss-120b", "openai/gpt-oss-20b", "llama-3.3-70b-versatile"]:
+    for alt in [
+        "qwen/qwen3.8-27b",
+        "openai/gpt-oss-120b",
+        "openai/gpt-oss-20b",
+        "llama-3.3-70b-versatile",
+    ]:
         if alt not in candidate_models:
             candidate_models.append(alt)
 
