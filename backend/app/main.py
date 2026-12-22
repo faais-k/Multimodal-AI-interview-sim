@@ -98,12 +98,16 @@ async def lifespan(app: FastAPI):
     # ──────────────────────────────────────────────────────────────────────
 
     try:
-        from backend.app.api.routes.cleanup import cleanup_old_sessions
+        from backend.app.api.routes.cleanup import (
+            cleanup_old_sessions,
+            get_session_retention_hours,
+        )
 
-        result = await cleanup_old_sessions(max_age_hours=48, internal=True)
+        retention_hours = get_session_retention_hours()
+        result = await cleanup_old_sessions(max_age_hours=retention_hours, internal=True)
         logger.info(
-            f"Startup cleanup: deleted {result['deleted']} old sessions, "
-            f"skipped {result['skipped']}"
+            f"Startup cleanup (retention={retention_hours}h): deleted {result['deleted']} "
+            f"old sessions, skipped {result['skipped']}"
         )
     except Exception as e:
         logger.warning(f"Startup cleanup failed (non-fatal): {e}")
