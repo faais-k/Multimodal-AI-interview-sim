@@ -51,20 +51,24 @@ def init_firebase():
 async def get_current_user(credentials: HTTPAuthorizationCredentials = Security(security)) -> dict:
     """
     Verify the Firebase ID token and return the decoded user payload.
-    Raises 401 Unauthorized if token is missing or invalid.
+    Fails closed (HTTP 503) when Firebase Admin is not configured, and raises
+    HTTP 401 when the token is missing, expired, or invalid.
     """
+    if not firebase_admin._apps:
+        raise HTTPException(
+            status_code=503,
+            detail="Authentication is unavailable until Firebase Admin credentials are configured.",
+        )
+
     token = credentials.credentials
     try:
-        # Verify the token using Firebase Admin SDK
         decoded_token = auth.verify_id_token(token)
-        # Extract relevant user info (uid, email, etc.)
         user_info = {
             "uid": decoded_token.get("uid"),
             "email": decoded_token.get("email"),
             "name": decoded_token.get("name"),
             "picture": decoded_token.get("picture"),
         }
-        print(f"🔑 API Request from: {user_info['email']}")
         return user_info
     except Exception as e:
         raise HTTPException(
@@ -76,14 +80,20 @@ async def get_current_user(credentials: HTTPAuthorizationCredentials = Security(
 
 async def get_optional_user(request: Request) -> Optional[dict]:
     """
-    Optional authentication. Returns user info if valid token is provided,
-    otherwise returns None. Never raises 401.
+    Optional authentication. Returns user info if Firebase Admin is configured
+    and a valid Bearer token is provided; otherwise returns None.
     """
+    if not firebase_admin._apps:
+        return None
+
     auth_header = request.headers.get("Authorization")
     if not auth_header or not auth_header.startswith("Bearer "):
         return None
 
-    token = auth_header.split(" ")[1]
+    parts = auth_header.split(" ", 1)
+    token = parts[1].strip() if len(parts) == 2 else ""
+    if not token:
+        return None
     try:
         decoded_token = auth.verify_id_token(token)
         return {
@@ -91,5 +101,5 @@ async def get_optional_user(request: Request) -> Optional[dict]:
             "email": decoded_token.get("email"),
             "name": decoded_token.get("name"),
         }
-    except:
+    except Exception:
         return None
