@@ -851,10 +851,37 @@ def extract_name(text: str) -> Optional[str]:
     return None
 
 
-def extract_skills(text: str, skills_section: str = "") -> List[str]:
-    combined = (skills_section + " " + text).lower()
+_URL_FRAGMENT_SKILLS = {"http", "https", "www", "com", "org", "net", "io"}
+
+
+def _clean_text_for_skills(raw: str, candidate_name: Optional[str] = None) -> str:
+    # Strip emails before bare domains so local-parts (e.g. foo.github@example.com) are removed whole.
+    cleaned = re.sub(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b", " ", raw or "")
+    cleaned = re.sub(r"(?:https?://|www\.)\S+", " ", cleaned, flags=re.IGNORECASE)
+    cleaned = re.sub(
+        r"\b[A-Za-z0-9-]+(?:\.(?:com|org|net|io|dev|edu|gov|co|in|app))(?:/\S*)?",
+        " ",
+        cleaned,
+        flags=re.IGNORECASE,
+    )
+    cleaned = PHONE_RE.sub(" ", cleaned)
+    if candidate_name:
+        for tok in re.findall(r"[A-Za-z]+", candidate_name):
+            if len(tok) >= 2:
+                cleaned = re.sub(rf"\b{re.escape(tok)}\b", " ", cleaned, flags=re.IGNORECASE)
+    return cleaned
+
+
+def extract_skills(
+    text: str, skills_section: str = "", candidate_name: Optional[str] = None
+) -> List[str]:
+    cleaned_text = _clean_text_for_skills(text, candidate_name=candidate_name)
+    cleaned_skills = _clean_text_for_skills(skills_section, candidate_name=candidate_name)
+    combined = (cleaned_skills + " " + cleaned_text).lower()
     found: set = set()
     for skill in sorted(SKILLS_LIST, key=len, reverse=True):
+        if skill in _URL_FRAGMENT_SKILLS:
+            continue
         pattern = r"(?<![a-zA-Z0-9+#])" + re.escape(skill) + r"(?![a-zA-Z0-9+#])"
         if re.search(pattern, combined):
             found.add(skill)
@@ -1545,14 +1572,15 @@ def build_parsed_schema(filename: str, raw_text: str) -> dict:
     )[:3]
     links = extract_links(raw_text)
 
+    extracted_name = extract_name(raw_text)
     return {
         "filename": filename,
-        "name": extract_name(raw_text),
+        "name": extracted_name,
         "email": email_match.group(0) if email_match else None,
         "phones": sorted(phones),
         "linkedin": links["linkedin"],
         "github": links["github"],
-        "skills": extract_skills(raw_text, skills_section),
+        "skills": extract_skills(raw_text, skills_section, candidate_name=extracted_name),
         "education": extract_education(raw_text, edu_section),
         "projects": extract_projects(raw_text, proj_section),
         "experience_section": exp_section[:1000],
