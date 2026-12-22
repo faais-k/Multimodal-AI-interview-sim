@@ -57,8 +57,12 @@ _SENTENCE_MODEL_GPU = "sentence-transformers/all-mpnet-base-v2"
 _SENTENCE_MODEL_CPU = "sentence-transformers/all-MiniLM-L6-v2"
 SENTENCE_MODEL_NAME = _SENTENCE_MODEL_GPU if GPU_AVAILABLE else _SENTENCE_MODEL_CPU
 _SENTENCE_MODEL_REVISIONS = {
-    _SENTENCE_MODEL_CPU: os.getenv("HF_EMBED_REVISION_CPU", "1110a243fdf4706b3f48f1d95db1a4f5529b4d41"),
-    _SENTENCE_MODEL_GPU: os.getenv("HF_EMBED_REVISION_GPU", "e8c3b32edf5434bc2275fc9bab85f82640a19130"),
+    _SENTENCE_MODEL_CPU: os.getenv(
+        "HF_EMBED_REVISION_CPU", "1110a243fdf4706b3f48f1d95db1a4f5529b4d41"
+    ),
+    _SENTENCE_MODEL_GPU: os.getenv(
+        "HF_EMBED_REVISION_GPU", "e8c3b32edf5434bc2275fc9bab85f82640a19130"
+    ),
 }
 
 _ASR_MODEL_GPU = "Systran/faster-whisper-large-v3-turbo"
@@ -80,6 +84,8 @@ def _resolve_llm_revision() -> Optional[str]:
         "HF_LLM_REVISION must be set to a pinned commit SHA before downloading local LLM weights "
         "(or set HF_ALLOW_UNPINNED_MODELS=true explicitly)."
     )
+
+
 _HF_TOKEN = os.getenv("HF_TOKEN", "")
 
 _GROQ_API_KEY = os.getenv("GROQ_API_KEY", "").strip()
@@ -341,7 +347,9 @@ def load_llm_model():
             # ── CPU path: use Groq API or HF Inference API ───────────────
             groq_key = os.getenv("GROQ_API_KEY", "").strip() or _GROQ_API_KEY
             if groq_key:
-                print(f"⚡ CPU mode — LLM inference via Groq Cloud ({os.getenv('GROQ_MODEL', _GROQ_MODEL)})")
+                print(
+                    f"⚡ CPU mode — LLM inference via Groq Cloud ({os.getenv('GROQ_MODEL', _GROQ_MODEL)})"
+                )
                 _llm_model = _API_PROXY
                 _llm_tokenizer = None
                 _llm_mode = "api"
@@ -383,7 +391,12 @@ def _groq_api_generate(
 
     primary_model = os.getenv("GROQ_MODEL", "").strip() or _GROQ_MODEL or "qwen/qwen3.8-27b"
     candidate_models = [primary_model]
-    for alt in ["qwen/qwen3.8-27b", "openai/gpt-oss-120b", "openai/gpt-oss-20b", "llama-3.3-70b-versatile"]:
+    for alt in [
+        "qwen/qwen3.8-27b",
+        "openai/gpt-oss-120b",
+        "openai/gpt-oss-20b",
+        "llama-3.3-70b-versatile",
+    ]:
         if alt not in candidate_models:
             candidate_models.append(alt)
 

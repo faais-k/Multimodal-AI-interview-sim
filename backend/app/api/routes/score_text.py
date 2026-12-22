@@ -792,7 +792,11 @@ async def _persist_score(
                 "raw_score": raw_score,
                 "cosine_raw_score": cosine_raw_score,
                 "scorer": "llm" if llm_result else "cosine",
-                "scoring_method": ("llm_groq" if groq_active else "llm_qwen") if llm_result else "cosine_similarity",
+                "scoring_method": (
+                    ("llm_groq" if groq_active else "llm_qwen")
+                    if llm_result
+                    else "cosine_similarity"
+                ),
                 "llm_fallback": (llm_result is None),
                 "llm_evaluation": llm_result,
                 "relevance_check": relevance_check,

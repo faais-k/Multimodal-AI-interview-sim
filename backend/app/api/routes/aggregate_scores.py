@@ -167,8 +167,12 @@ def _compute_skill_coverage(resume_skills: List[str], scores: Dict[str, Any]):
             "status": "assessed" if tested else "not_assessed",
         }
 
-    strengths = [k for k, v in skill_coverage.items() if v["tested"] and (v["avg_score"] or 0) >= 7.5]
-    weak_areas = [k for k, v in skill_coverage.items() if v["tested"] and (v["avg_score"] or 10) < 6.5]
+    strengths = [
+        k for k, v in skill_coverage.items() if v["tested"] and (v["avg_score"] or 0) >= 7.5
+    ]
+    weak_areas = [
+        k for k, v in skill_coverage.items() if v["tested"] and (v["avg_score"] or 10) < 6.5
+    ]
     not_assessed = [k for k, v in skill_coverage.items() if not v["tested"]]
     return skill_coverage, strengths, weak_areas, not_assessed
 
@@ -180,7 +184,9 @@ def _build_question_breakdown(
     scores: Dict[str, Any],
     plan_questions_map: Dict[str, Dict[str, Any]],
 ) -> List[Dict[str, Any]]:
-    questions_asked = state.get("questions_asked", []) if isinstance(state.get("questions_asked"), list) else []
+    questions_asked = (
+        state.get("questions_asked", []) if isinstance(state.get("questions_asked"), list) else []
+    )
     asked_map = {q.get("id"): q for q in questions_asked if q.get("id")}
     followup_counts: Dict[str, int] = {}
     for qid in answers:
@@ -191,14 +197,32 @@ def _build_question_breakdown(
 
     breakdown: List[Dict[str, Any]] = []
     for qid, ans in answers.items():
-        q_text = ans.get("question") or asked_map.get(qid, {}).get("question") or plan_questions_map.get(qid, {}).get("question", "")
-        q_type = scores.get(qid, {}).get("question_type") or plan_questions_map.get(qid, {}).get("type", "technical")
-        q_skill = scores.get(qid, {}).get("skill_target") or asked_map.get(qid, {}).get("skill_target") or plan_questions_map.get(qid, {}).get("skill_target", "")
+        q_text = (
+            ans.get("question")
+            or asked_map.get(qid, {}).get("question")
+            or plan_questions_map.get(qid, {}).get("question", "")
+        )
+        q_type = scores.get(qid, {}).get("question_type") or plan_questions_map.get(qid, {}).get(
+            "type", "technical"
+        )
+        q_skill = (
+            scores.get(qid, {}).get("skill_target")
+            or asked_map.get(qid, {}).get("skill_target")
+            or plan_questions_map.get(qid, {}).get("skill_target", "")
+        )
         q_skill_l = str(q_skill).strip().lower()
         safe_qid = re.sub(r"[^a-zA-Z0-9_\-]", "_", str(qid))[:80]
         score_data = _safe_read_json(session_dir / "scores" / f"{safe_qid}.json")
         is_skipped = ans.get("skipped") is True
-        q_score = None if is_skipped else (score_data.get("raw_score") or scores.get(qid, {}).get("raw_score") or ans.get("score"))
+        q_score = (
+            None
+            if is_skipped
+            else (
+                score_data.get("raw_score")
+                or scores.get(qid, {}).get("raw_score")
+                or ans.get("score")
+            )
+        )
         breakdown.append(
             {
                 "question": q_text,
@@ -211,7 +235,9 @@ def _build_question_breakdown(
                 "answer_status": "skipped" if is_skipped else "answered",
                 "question_type": q_type,
                 "type": q_type,
-                "followups": 0 if str(qid).startswith("followup") else followup_counts.get(q_skill_l, 0),
+                "followups": (
+                    0 if str(qid).startswith("followup") else followup_counts.get(q_skill_l, 0)
+                ),
                 "llm_evaluation": score_data.get("llm_evaluation"),
                 "relevance_check": score_data.get("relevance_check"),
                 "scoring_method": "skipped" if is_skipped else score_data.get("scoring_method"),
@@ -229,19 +255,31 @@ def _summarize_posture(session_dir: Path) -> Dict[str, Any]:
         data = _safe_read_json(pf)
         if data:
             posture_items.append(data.get("metrics", {}))
-    posture_scores = [float(m["posture_score"]) for m in posture_items if m.get("posture_score") is not None]
-    labels = [str(m.get("posture_label", "")).strip() for m in posture_items if str(m.get("posture_label", "")).strip()]
+    posture_scores = [
+        float(m["posture_score"]) for m in posture_items if m.get("posture_score") is not None
+    ]
+    labels = [
+        str(m.get("posture_label", "")).strip()
+        for m in posture_items
+        if str(m.get("posture_label", "")).strip()
+    ]
     label_counts = Counter(labels)
     return {
         "total_snapshots": len(posture_items),
-        "good_posture_pct": round((sum(1 for s in posture_scores if s >= 0.7) / len(posture_scores)) * 100, 1) if posture_scores else 0,
+        "good_posture_pct": (
+            round((sum(1 for s in posture_scores if s >= 0.7) / len(posture_scores)) * 100, 1)
+            if posture_scores
+            else 0
+        ),
         "most_common_label": label_counts.most_common(1)[0][0] if label_counts else None,
         "avg_score": round(sum(posture_scores) / len(posture_scores), 2) if posture_scores else 0.0,
     }
 
 
 def _summarize_fillers(scores: Dict[str, Any]) -> Dict[str, Any]:
-    filler_reports = [d["filler_stats"] for d in scores.values() if isinstance(d.get("filler_stats"), dict)]
+    filler_reports = [
+        d["filler_stats"] for d in scores.values() if isinstance(d.get("filler_stats"), dict)
+    ]
     if not filler_reports:
         return {
             "total_words": 0,
@@ -254,7 +292,9 @@ def _summarize_fillers(scores: Dict[str, Any]) -> Dict[str, Any]:
             "affected_answers": 0,
         }
     summary = aggregate_filler_report(filler_reports)
-    summary["affected_answers"] = sum(1 for r in filler_reports if int(r.get("filler_count", 0) or 0) > 0)
+    summary["affected_answers"] = sum(
+        1 for r in filler_reports if int(r.get("filler_count", 0) or 0) > 0
+    )
     return summary
 
 
@@ -282,13 +322,17 @@ async def aggregate_scores(
 
     state = _safe_read_json(_state_path(session_id))
     answers = state.get("answers", {}) if isinstance(state.get("answers", {}), dict) else {}
-    skipped_count = sum(1 for ans in answers.values() if isinstance(ans, dict) and ans.get("skipped") is True)
+    skipped_count = sum(
+        1 for ans in answers.values() if isinstance(ans, dict) and ans.get("skipped") is True
+    )
     score_files = list(scores_dir.glob("*.json")) if scores_dir.exists() else []
     if not score_files and not answers:
         raise HTTPException(status_code=404, detail="no score files present")
 
     expected_qids, plan_questions_map = _load_plan_info(session_id)
-    scores, needs_human_questions, per_type, total_weighted_sum, total_weight_sum = _collect_score_data(score_files)
+    scores, needs_human_questions, per_type, total_weighted_sum, total_weight_sum = (
+        _collect_score_data(score_files)
+    )
     final_score = round(total_weighted_sum / total_weight_sum, 2) if total_weight_sum > 0 else 0.0
     expected_count, coverage_pct, incomplete, verdict = _compute_coverage_and_verdict(
         expected_qids, scores, final_score, pass_threshold, needs_human_questions
@@ -296,12 +340,18 @@ async def aggregate_scores(
     needs_human_overall = verdict in {"BORDERLINE", "FAIL", "INCOMPLETE"}
 
     per_type_summary = {
-        t: {"count": len(vals), "avg_raw": round(sum(vals) / len(vals), 2) if vals else None, "total_raw": round(sum(vals), 2)}
+        t: {
+            "count": len(vals),
+            "avg_raw": round(sum(vals) / len(vals), 2) if vals else None,
+            "total_raw": round(sum(vals), 2),
+        }
         for t, vals in per_type.items()
     }
     parsed_resume = _safe_read_json(session_dir / "parsed_resume.json")
     resume_skills = [str(s).strip() for s in parsed_resume.get("skills", []) if str(s).strip()]
-    skill_coverage, strengths, weak_areas, not_assessed = _compute_skill_coverage(resume_skills, scores)
+    skill_coverage, strengths, weak_areas, not_assessed = _compute_skill_coverage(
+        resume_skills, scores
+    )
 
     total_questions_answered = len(answers)
     report = {
@@ -322,14 +372,18 @@ async def aggregate_scores(
         "per_type_summary": per_type_summary,
         "skills_analysis": skill_coverage,
         "skill_coverage": skill_coverage,
-        "question_breakdown": _build_question_breakdown(session_dir, state, answers, scores, plan_questions_map),
+        "question_breakdown": _build_question_breakdown(
+            session_dir, state, answers, scores, plan_questions_map
+        ),
         "posture_summary": _summarize_posture(session_dir),
         "filler_word_summary": _summarize_fillers(scores),
         "violations_summary": _summarize_violations(session_dir),
         "strengths": strengths,
         "weak_areas": weak_areas,
         "not_assessed": not_assessed,
-        "skill_scores": {k: v["avg_score"] for k, v in skill_coverage.items() if v["avg_score"] is not None},
+        "skill_scores": {
+            k: v["avg_score"] for k, v in skill_coverage.items() if v["avg_score"] is not None
+        },
         "scores": scores,
     }
 
@@ -338,10 +392,14 @@ async def aggregate_scores(
 
     try:
         analytics_doc = _safe_read_json(session_dir / "analytics_report.json")
-        await save_final_report(session_id, report, analytics_doc, user_id=user.get("uid") if user else None)
+        await save_final_report(
+            session_id, report, analytics_doc, user_id=user.get("uid") if user else None
+        )
         from backend.app.models.session import SessionStatus
 
-        await update_session_status(session_id, SessionStatus.INTERVIEW_COMPLETE, {"final_score": report.get("final_score")})
+        await update_session_status(
+            session_id, SessionStatus.INTERVIEW_COMPLETE, {"final_score": report.get("final_score")}
+        )
     except Exception as _mongo_err:
         print(f"⚠️  MongoDB report save skipped: {_mongo_err}")
 

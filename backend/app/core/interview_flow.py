@@ -892,7 +892,9 @@ def _build_intro_question(name: str, plan: dict, intro_from_plan: Optional[dict]
     )
 
 
-def _build_project_question(projects: list, plan: dict, project_from_plan: Optional[dict]) -> Dict[str, Any]:
+def _build_project_question(
+    projects: list, plan: dict, project_from_plan: Optional[dict]
+) -> Dict[str, Any]:
     if project_from_plan:
         return dict(project_from_plan)
     job_role = plan.get("job_role", "")

@@ -158,7 +158,9 @@ Do not add any other text."""
     return []
 
 
-def _load_candidate_context(session_dir: Path, parsed_resume: Dict[str, Any]) -> tuple[str, str, str]:
+def _load_candidate_context(
+    session_dir: Path, parsed_resume: Dict[str, Any]
+) -> tuple[str, str, str]:
     candidate_name = parsed_resume.get("name") or "Candidate"
     job_role = ""
     expertise_level = "intermediate"
@@ -179,7 +181,9 @@ def _load_candidate_context(session_dir: Path, parsed_resume: Dict[str, Any]) ->
     return candidate_name, job_role, expertise_level
 
 
-def _build_skills_analysis(scores: Dict[str, Any], resume_skills: List[str], needs_human_questions: set):
+def _build_skills_analysis(
+    scores: Dict[str, Any], resume_skills: List[str], needs_human_questions: set
+):
     skill_scores: Dict[str, List[float]] = {s: [] for s in resume_skills}
     skill_followups = defaultdict(int)
     skill_review_flags = defaultdict(int)
@@ -232,11 +236,15 @@ def _compute_followup_and_quality(scores: Dict[str, Any], skill_followups: dict)
         "by_skill": dict(skill_followups),
     }
     similarities = [d["similarity"] for d in scores.values() if d.get("similarity") is not None]
-    low_score_count = sum(1 for d in scores.values() if d.get("raw_score") is not None and d["raw_score"] < 6.5)
+    low_score_count = sum(
+        1 for d in scores.values() if d.get("raw_score") is not None and d["raw_score"] < 6.5
+    )
     answer_quality = {
         "avg_similarity": round(sum(similarities) / len(similarities), 2) if similarities else None,
         "low_score_answers": low_score_count,
-        "consistency": "HIGH" if low_score_count <= 2 else "MEDIUM" if low_score_count <= 5 else "LOW",
+        "consistency": (
+            "HIGH" if low_score_count <= 2 else "MEDIUM" if low_score_count <= 5 else "LOW"
+        ),
         "risk_signal": "DEPTH_VARIANCE" if low_score_count > 3 else "STABLE",
     }
     return followup_analysis, answer_quality
@@ -257,20 +265,35 @@ def _build_template_recommendations(
             continue
         seen_rec_skills.add(sk_lower)
         if expertise_level == "fresher":
-            recommendations.append(f"Study {sk} fundamentals: review core concepts, complete a small project, and practise explaining it out loud.")
+            recommendations.append(
+                f"Study {sk} fundamentals: review core concepts, complete a small project, and practise explaining it out loud."
+            )
         elif expertise_level == "intermediate":
-            recommendations.append(f"Deepen {sk} knowledge: work through a real-world problem end-to-end and document the trade-offs you considered.")
+            recommendations.append(
+                f"Deepen {sk} knowledge: work through a real-world problem end-to-end and document the trade-offs you considered."
+            )
         else:
-            recommendations.append(f"Strengthen {sk} depth: prepare a detailed example covering architecture decisions, performance optimisation, or failure handling.")
+            recommendations.append(
+                f"Strengthen {sk} depth: prepare a detailed example covering architecture decisions, performance optimisation, or failure handling."
+            )
 
     not_assessed_grouped = [sk for sk in not_assessed if sk.lower() not in seen_rec_skills]
     if not_assessed_grouped:
-        recommendations.append(f"Prepare answers for resume skills not yet assessed: {', '.join(not_assessed_grouped[:4])}. Use the STAR format for each.")
+        recommendations.append(
+            f"Prepare answers for resume skills not yet assessed: {', '.join(not_assessed_grouped[:4])}. Use the STAR format for each."
+        )
     if filler_summary.get("total_fillers", 0) > 0:
-        common_words = ", ".join(str(i.get("word", "")) for i in filler_summary.get("top_fillers", []) if i.get("word"))
-        recommendations.append(f"Reduce filler words: {filler_summary.get('total_fillers', 0)} fillers detected" + (f" (most common: {common_words})" if common_words else ""))
+        common_words = ", ".join(
+            str(i.get("word", "")) for i in filler_summary.get("top_fillers", []) if i.get("word")
+        )
+        recommendations.append(
+            f"Reduce filler words: {filler_summary.get('total_fillers', 0)} fillers detected"
+            + (f" (most common: {common_words})" if common_words else "")
+        )
     if posture_summary.get("total_snapshots", 0) > 0:
-        recommendations.append(f"Posture trend showed {posture_summary.get('most_common_label')}; maintain a more upright and stable posture.")
+        recommendations.append(
+            f"Posture trend showed {posture_summary.get('most_common_label')}; maintain a more upright and stable posture."
+        )
     return recommendations or ["Performance is consistent across assessed skills."]
 
 
@@ -294,23 +317,40 @@ async def generate_analytics(session_id: str):
 
     fr_path = session_dir / "final_report.json"
     if not fr_path.exists():
-        raise HTTPException(status_code=404, detail="final_report.json not found. Call /aggregate first.")
+        raise HTTPException(
+            status_code=404, detail="final_report.json not found. Call /aggregate first."
+        )
 
     final_report = _read_json(fr_path)
     if not final_report.get("question_breakdown"):
-        raise HTTPException(status_code=412, detail="Aggregate step must run before analytics. Call /aggregate/{id} first.")
+        raise HTTPException(
+            status_code=412,
+            detail="Aggregate step must run before analytics. Call /aggregate/{id} first.",
+        )
 
     scores = final_report.get("scores", {})
-    parsed_resume = _read_json(session_dir / "parsed_resume.json") if (session_dir / "parsed_resume.json").exists() else {}
-    resume_skills = [str(s).strip().lower() for s in parsed_resume.get("skills", []) if str(s).strip()]
+    parsed_resume = (
+        _read_json(session_dir / "parsed_resume.json")
+        if (session_dir / "parsed_resume.json").exists()
+        else {}
+    )
+    resume_skills = [
+        str(s).strip().lower() for s in parsed_resume.get("skills", []) if str(s).strip()
+    ]
     candidate_name, job_role, expertise_level = _load_candidate_context(session_dir, parsed_resume)
 
-    skills_analysis, skill_followups, strengths, concerns, weak_areas, not_assessed = _build_skills_analysis(
-        scores, resume_skills, set(final_report.get("needs_human_questions", []))
+    skills_analysis, skill_followups, strengths, concerns, weak_areas, not_assessed = (
+        _build_skills_analysis(
+            scores, resume_skills, set(final_report.get("needs_human_questions", []))
+        )
     )
     followup_analysis, answer_quality = _compute_followup_and_quality(scores, skill_followups)
     recommendations = _build_template_recommendations(
-        weak_areas, not_assessed, expertise_level, final_report.get("filler_word_summary", {}), final_report.get("posture_summary", {})
+        weak_areas,
+        not_assessed,
+        expertise_level,
+        final_report.get("filler_word_summary", {}),
+        final_report.get("posture_summary", {}),
     )
     question_breakdown = final_report.get("question_breakdown", [])
     llm_suggestions = _llm_generate_suggestions(
@@ -333,7 +373,9 @@ async def generate_analytics(session_id: str):
         "concerns": concerns[:8] if concerns else ["No major weak areas among assessed skills."],
         "recommendation": llm_suggestions if llm_suggestions else recommendations,
     }
-    readiness_index = _build_readiness_index(final_report.get("final_score", 0), bool(final_report.get("needs_human_review")))
+    readiness_index = _build_readiness_index(
+        final_report.get("final_score", 0), bool(final_report.get("needs_human_review"))
+    )
 
     analytics_report = {
         "session_id": session_id,
@@ -350,4 +392,8 @@ async def generate_analytics(session_id: str):
     out_path = session_dir / "analytics_report.json"
     out_path.write_text(json.dumps(analytics_report, indent=2), encoding="utf-8")
 
-    return {"status": "ok", "analytics_path": str(out_path), "readiness_level": readiness_index["level"]}
+    return {
+        "status": "ok",
+        "analytics_path": str(out_path),
+        "readiness_level": readiness_index["level"],
+    }

@@ -98,10 +98,7 @@ async def lifespan(app: FastAPI):
     # ──────────────────────────────────────────────────────────────────────
 
     try:
-        from backend.app.api.routes.cleanup import (
-            cleanup_old_sessions,
-            get_session_retention_hours,
-        )
+        from backend.app.api.routes.cleanup import cleanup_old_sessions, get_session_retention_hours
 
         retention_hours = get_session_retention_hours()
         result = await cleanup_old_sessions(max_age_hours=retention_hours, internal=True)

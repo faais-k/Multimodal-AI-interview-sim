@@ -54,7 +54,9 @@ def _is_within_storage_root(candidate: Path, storage_root: Path) -> bool:
 
 async def _cleanup_internal(max_age_hours: int | None = None):
     """Delete old completed or abandoned session directories safely within storage root."""
-    retention_hours = get_session_retention_hours() if max_age_hours is None else max(1, int(max_age_hours))
+    retention_hours = (
+        get_session_retention_hours() if max_age_hours is None else max(1, int(max_age_hours))
+    )
     storage = get_storage_dir()
     if not storage.exists():
         return {"deleted": 0, "skipped": 0, "cutoff": None, "retention_hours": retention_hours}

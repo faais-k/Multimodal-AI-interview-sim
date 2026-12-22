@@ -76,7 +76,9 @@ _INJECTION_RULES: List[tuple[str, re.Pattern]] = [
 def sanitize_prompt_input(text: str, max_len: int = 1000) -> str:
     """Neutralize delimiter/control tokens and cap length before inserting untrusted text into a prompt."""
     safe = _DELIMITER_RE.sub("[removed-delimiter]", text or "")
-    safe = re.sub(r"###\s*(system|instruction|assistant)\b", "[removed-header]", safe, flags=re.IGNORECASE)
+    safe = re.sub(
+        r"###\s*(system|instruction|assistant)\b", "[removed-header]", safe, flags=re.IGNORECASE
+    )
     return safe[:max_len]
 
 
@@ -87,9 +89,7 @@ def detect_prompt_injection(text: str) -> Dict[str, object]:
     and false positives are possible.
     """
     sample = text or ""
-    matched: List[str] = [
-        name for name, pattern in _INJECTION_RULES if pattern.search(sample)
-    ]
+    matched: List[str] = [name for name, pattern in _INJECTION_RULES if pattern.search(sample)]
     if matched:
         return {
             "is_injection": True,

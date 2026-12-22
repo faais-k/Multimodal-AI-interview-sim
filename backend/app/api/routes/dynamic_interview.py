@@ -396,7 +396,9 @@ async def generate_dynamic_interview(session_id: str):
 
         async def _bounded_generate(q_type, q_context):
             async with sem:
-                res = await _generate_dynamic_question(q_type, q_context, expertise, company_research)
+                res = await _generate_dynamic_question(
+                    q_type, q_context, expertise, company_research
+                )
                 await asyncio.sleep(0.1)
                 return res
 
