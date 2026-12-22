@@ -50,7 +50,7 @@ from backend.app.core.filler_words import analyse_fillers
 from backend.app.core.interview_reasoning import detect_topic
 from backend.app.core.ml_models import encode_sentence
 from backend.app.core.prompt_safety import detect_prompt_injection, sanitize_prompt_input
-from backend.app.core.rate_limit import check_rate_limit
+from backend.app.core.rate_limit import check_rate_limit, get_rate_limit_int
 from backend.app.core.scoring_config import QUESTION_TYPE_WEIGHTS
 from backend.app.core.validation import validate_session_id
 from backend.app.models.session import SessionStatus
@@ -539,7 +539,12 @@ async def score_text_answer(payload: dict):
         validate_session_id(session_id)
 
         # ── Rate limit — FIRST check before any work ──────────────────────────
-        if not await check_rate_limit(session_id, "score_text", max_requests=60, window_seconds=60):
+        if not await check_rate_limit(
+            session_id,
+            "score_text",
+            max_requests=get_rate_limit_int("SCORE_TEXT_RATE_LIMIT", 60),
+            window_seconds=get_rate_limit_int("SCORE_TEXT_RATE_WINDOW_SECONDS", 60),
+        ):
             raise HTTPException(
                 status_code=429, detail="Too many scoring requests. Please slow down."
             )
