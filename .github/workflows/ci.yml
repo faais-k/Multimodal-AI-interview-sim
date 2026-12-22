@@ -87,7 +87,7 @@ jobs:
         run: pip install --upgrade pip pip-audit
 
       - name: Audit requirements.txt (report only)
-        run: pip-audit -r requirements.txt -c constraints.txt --progress-spinner off
+        run: pip-audit -r requirements.txt --progress-spinner off
 
   secret-scan:
     runs-on: ubuntu-latest
