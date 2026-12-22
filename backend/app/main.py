@@ -90,11 +90,20 @@ async def lifespan(app: FastAPI):
 
     init_firebase()
 
-    # ── Diagnostic Route Logging ──────────────────────────────────────────
+    # ── Diagnostic Route Logging (handles FastAPI 0.168+ _IncludedRouter) ──
+    def _iter_routes(routes, prefix: str = ""):
+        for route in routes:
+            path = getattr(route, "path", None)
+            if path is not None:
+                yield f"{prefix}{path}", getattr(route, "methods", ["GET"])
+            elif hasattr(route, "original_router"):
+                ctx = getattr(route, "include_context", None)
+                sub_prefix = prefix + (getattr(ctx, "prefix", "") or "")
+                yield from _iter_routes(route.original_router.routes, sub_prefix)
+
     logger.info("Listing all registered routes:")
-    for route in app.routes:
-        methods = getattr(route, "methods", ["GET"])
-        logger.info(f"Route: {route.path} | Methods: {list(methods)}")
+    for path, methods in _iter_routes(app.routes):
+        logger.info(f"Route: {path} | Methods: {list(methods)}")
     # ──────────────────────────────────────────────────────────────────────
 
     try:

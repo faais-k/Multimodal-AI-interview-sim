@@ -1,16 +1,19 @@
 import pytest
 
+
 def test_health_check(client):
     """Verify health endpoint works."""
     response = client.get("/api/health")
     assert response.status_code == 200
     assert response.json()["status"] == "ok"
 
+
 def test_root_endpoint(client):
     """Verify root endpoint works."""
     response = client.get("/")
     assert response.status_code == 200
     assert "Ascent" in response.json()["message"]
+
 
 def test_create_session(client):
     """Verify we can create a session."""
@@ -61,3 +64,27 @@ def test_cors_allows_configured_local_origin(client):
     assert response.headers.get("access-control-allow-origin") == "http://localhost:5173"
     assert response.headers.get("access-control-allow-credentials") != "true"
 
+
+def test_lifespan_startup_handles_included_routers(monkeypatch):
+    """Regression: FastAPI 0.168+ stores _IncludedRouter without .path in app.routes."""
+    from fastapi.testclient import TestClient
+
+    import backend.app.api.routes.cleanup as cleanup_mod
+    import backend.app.main as main_mod
+
+    async def _noop_async(*args, **kwargs):
+        return None
+
+    async def _noop_cleanup(*args, **kwargs):
+        return {"deleted": 0, "skipped": 0}
+
+    monkeypatch.setattr(main_mod, "load_models", lambda: None)
+    monkeypatch.setattr(main_mod, "connect_db", _noop_async)
+    monkeypatch.setattr(main_mod, "disconnect_db", _noop_async)
+    monkeypatch.setattr(main_mod, "init_firebase", lambda: None)
+    monkeypatch.setattr(cleanup_mod, "cleanup_old_sessions", _noop_cleanup)
+
+    with TestClient(main_mod.app) as lifespan_client:
+        res = lifespan_client.get("/api/health")
+        assert res.status_code == 200
+        assert res.json()["status"] == "ok"
