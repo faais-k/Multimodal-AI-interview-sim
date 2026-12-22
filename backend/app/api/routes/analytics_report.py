@@ -158,43 +158,11 @@ Do not add any other text."""
     return []
 
 
-@router.post("/analytics/{session_id}")
-async def generate_analytics(session_id: str):
-    validate_session_id(session_id)
-    session_dir = _storage_dir() / session_id
-    if not session_dir.exists():
-        raise HTTPException(status_code=404, detail="session not found")
-
-    fr_path = session_dir / "final_report.json"
-    if not fr_path.exists():
-        raise HTTPException(
-            status_code=404, detail="final_report.json not found. Call /aggregate first."
-        )
-
-    final_report = _read_json(fr_path)
-
-    if "question_breakdown" not in final_report or not final_report["question_breakdown"]:
-        raise HTTPException(
-            status_code=412,
-            detail="Aggregate step must run before analytics. Call /aggregate/{id} first.",
-        )
-
-    scores = final_report.get("scores", {})
-    needs_human_questions = set(final_report.get("needs_human_questions", []))
-    parsed_resume = (
-        _read_json(session_dir / "parsed_resume.json")
-        if (session_dir / "parsed_resume.json").exists()
-        else {}
-    )
-    resume_skills = [
-        str(s).strip().lower() for s in parsed_resume.get("skills", []) if str(s).strip()
-    ]
-
-    # Read candidate info for LLM suggestions
-    prof_path = session_dir / "candidate_profile.json"
+def _load_candidate_context(session_dir: Path, parsed_resume: Dict[str, Any]) -> tuple[str, str, str]:
     candidate_name = parsed_resume.get("name") or "Candidate"
     job_role = ""
     expertise_level = "intermediate"
+    prof_path = session_dir / "candidate_profile.json"
     if prof_path.exists():
         try:
             prof = _read_json(prof_path)
@@ -205,36 +173,35 @@ async def generate_analytics(session_id: str):
     jd_path = session_dir / "job_description.json"
     if jd_path.exists():
         try:
-            jd = _read_json(jd_path)
-            job_role = jd.get("job_role", "")
+            job_role = _read_json(jd_path).get("job_role", "")
         except Exception:
             pass
+    return candidate_name, job_role, expertise_level
 
+
+def _build_skills_analysis(scores: Dict[str, Any], resume_skills: List[str], needs_human_questions: set):
     skill_scores: Dict[str, List[float]] = {s: [] for s in resume_skills}
     skill_followups = defaultdict(int)
     skill_review_flags = defaultdict(int)
 
     for qid, data in scores.items():
-        qtype = data.get("question_type")
-        raw = data.get("raw_score")
         skill_target = str(data.get("skill_target", "")).strip().lower()
         if not skill_target:
             continue
-        if skill_target not in skill_scores:
-            skill_scores[skill_target] = []
-        if raw is not None:
-            skill_scores[skill_target].append(raw)
-        if qtype == "followup":
+        skill_scores.setdefault(skill_target, [])
+        if data.get("raw_score") is not None:
+            skill_scores[skill_target].append(data["raw_score"])
+        if data.get("question_type") == "followup":
             skill_followups[skill_target] += 1
         if qid in needs_human_questions:
             skill_review_flags[skill_target] += 1
 
     skills_analysis = {}
-    all_skill_keys = list(dict.fromkeys(list(skill_scores.keys()) + resume_skills))
-    for skill in all_skill_keys:
+    strengths, concerns, weak_areas, not_assessed = [], [], [], []
+    for skill in dict.fromkeys(list(skill_scores.keys()) + resume_skills):
         vals = skill_scores.get(skill, [])
         avg = _safe_avg(vals)
-        tested = len(vals) > 0
+        tested = bool(vals)
         skills_analysis[skill] = {
             "avg_score": avg,
             "questions": len(vals),
@@ -244,65 +211,44 @@ async def generate_analytics(session_id: str):
             "tested": tested,
             "status": "assessed" if tested else "not_assessed",
         }
+        if not tested:
+            not_assessed.append(skill)
+        else:
+            if (avg or 0) >= 7.5:
+                strengths.append(skill)
+            if (avg or 10) < 6.5:
+                weak_areas.append(skill)
+                concerns.append(f"Inconsistent depth in {skill}")
+    return skills_analysis, skill_followups, strengths, concerns, weak_areas, not_assessed
 
+
+def _compute_followup_and_quality(scores: Dict[str, Any], skill_followups: dict):
     total_questions = len(scores)
     total_followups = sum(1 for s in scores.values() if s.get("question_type") == "followup")
-
     followup_analysis = {
         "total_questions": total_questions,
         "total_followups": total_followups,
         "followup_ratio": round(total_followups / total_questions, 2) if total_questions else 0,
         "by_skill": dict(skill_followups),
     }
-
-    similarities = []
-    low_score_count = 0
-    for data in scores.values():
-        sim = data.get("similarity")
-        raw = data.get("raw_score")
-        if sim is not None:
-            similarities.append(sim)
-        if raw is not None and raw < 6.5:
-            low_score_count += 1
-
+    similarities = [d["similarity"] for d in scores.values() if d.get("similarity") is not None]
+    low_score_count = sum(1 for d in scores.values() if d.get("raw_score") is not None and d["raw_score"] < 6.5)
     answer_quality = {
         "avg_similarity": round(sum(similarities) / len(similarities), 2) if similarities else None,
         "low_score_answers": low_score_count,
-        "consistency": (
-            "HIGH" if low_score_count <= 2 else "MEDIUM" if low_score_count <= 5 else "LOW"
-        ),
+        "consistency": "HIGH" if low_score_count <= 2 else "MEDIUM" if low_score_count <= 5 else "LOW",
         "risk_signal": "DEPTH_VARIANCE" if low_score_count > 3 else "STABLE",
     }
+    return followup_analysis, answer_quality
 
-    strengths = []
-    concerns = []
-    weak_areas = []
-    not_assessed = []
-    for skill, data in skills_analysis.items():
-        if not data.get("tested"):
-            not_assessed.append(skill)
-            continue
-        if (data.get("avg_score") or 0) >= 7.5:
-            strengths.append(skill)
-        if (data.get("avg_score") or 10) < 6.5:
-            weak_areas.append(skill)
-            concerns.append(f"Inconsistent depth in {skill}")
 
-    question_breakdown = final_report.get("question_breakdown", [])
-    weak_skill_topics: Dict[str, str] = {}
-    for qb in question_breakdown:
-        if qb.get("skipped") is True:
-            continue
-        sk = str(qb.get("skill_target", "")).strip().lower()
-        sc = qb.get("score")
-        if sk and isinstance(sc, (int, float)) and sc < 6.5 and sk not in weak_skill_topics:
-            weak_skill_topics[sk] = str(qb.get("question", ""))[:120]
-
-    filler_summary = final_report.get("filler_word_summary", {})
-    posture_summary = final_report.get("posture_summary", {})
-
-    # ── Template recommendations (always built as fallback) ───────────────────
-    # Deduplicate: only show unique skill recommendations; group similar ones
+def _build_template_recommendations(
+    weak_areas: List[str],
+    not_assessed: List[str],
+    expertise_level: str,
+    filler_summary: Dict[str, Any],
+    posture_summary: Dict[str, Any],
+) -> List[str]:
     recommendations: List[str] = []
     seen_rec_skills: set = set()
     for sk in weak_areas:
@@ -310,42 +256,63 @@ async def generate_analytics(session_id: str):
         if sk_lower in seen_rec_skills:
             continue
         seen_rec_skills.add(sk_lower)
-        topic = weak_skill_topics.get(sk, "")
-        # Build a specific recommendation rather than repeating the question
         if expertise_level == "fresher":
-            recommendations.append(
-                f"Study {sk} fundamentals: review core concepts, complete a small project, and practise explaining it out loud."
-            )
+            recommendations.append(f"Study {sk} fundamentals: review core concepts, complete a small project, and practise explaining it out loud.")
         elif expertise_level == "intermediate":
-            recommendations.append(
-                f"Deepen {sk} knowledge: work through a real-world problem end-to-end and document the trade-offs you considered."
-            )
+            recommendations.append(f"Deepen {sk} knowledge: work through a real-world problem end-to-end and document the trade-offs you considered.")
         else:
-            recommendations.append(
-                f"Strengthen {sk} depth: prepare a detailed example covering architecture decisions, performance optimisation, or failure handling."
-            )
+            recommendations.append(f"Strengthen {sk} depth: prepare a detailed example covering architecture decisions, performance optimisation, or failure handling.")
+
     not_assessed_grouped = [sk for sk in not_assessed if sk.lower() not in seen_rec_skills]
     if not_assessed_grouped:
-        skills_str = ", ".join(not_assessed_grouped[:4])
-        recommendations.append(
-            f"Prepare answers for resume skills not yet assessed: {skills_str}. Use the STAR format for each."
-        )
+        recommendations.append(f"Prepare answers for resume skills not yet assessed: {', '.join(not_assessed_grouped[:4])}. Use the STAR format for each.")
     if filler_summary.get("total_fillers", 0) > 0:
-        common_words = ", ".join(
-            [str(i.get("word", "")) for i in filler_summary.get("top_fillers", []) if i.get("word")]
-        )
-        recommendations.append(
-            f"Reduce filler words: {filler_summary.get('total_fillers', 0)} fillers detected"
-            + (f" (most common: {common_words})" if common_words else "")
-        )
+        common_words = ", ".join(str(i.get("word", "")) for i in filler_summary.get("top_fillers", []) if i.get("word"))
+        recommendations.append(f"Reduce filler words: {filler_summary.get('total_fillers', 0)} fillers detected" + (f" (most common: {common_words})" if common_words else ""))
     if posture_summary.get("total_snapshots", 0) > 0:
-        recommendations.append(
-            f"Posture trend showed {posture_summary.get('most_common_label')}; maintain a more upright and stable posture."
-        )
-    if not recommendations:
-        recommendations.append("Performance is consistent across assessed skills.")
+        recommendations.append(f"Posture trend showed {posture_summary.get('most_common_label')}; maintain a more upright and stable posture.")
+    return recommendations or ["Performance is consistent across assessed skills."]
 
-    # ── P2-B: LLM suggestions — replace templates only when non-empty ─────────
+
+def _build_readiness_index(final_score: float, needs_human_review: bool) -> Dict[str, Any]:
+    level = "MID-SENIOR" if final_score >= 8 else "JUNIOR-MID" if final_score >= 6.5 else "ENTRY"
+    quality = "EXCELLENT" if final_score >= 8 else "GOOD" if final_score >= 6.5 else "WEAK"
+    return {
+        "level": level,
+        "confidence": round(min(1.0, final_score / 10), 2),
+        "risk": "HIGH" if needs_human_review else "LOW",
+        "interview_quality": quality,
+    }
+
+
+@router.post("/analytics/{session_id}")
+async def generate_analytics(session_id: str):
+    validate_session_id(session_id)
+    session_dir = _storage_dir() / session_id
+    if not session_dir.exists():
+        raise HTTPException(status_code=404, detail="session not found")
+
+    fr_path = session_dir / "final_report.json"
+    if not fr_path.exists():
+        raise HTTPException(status_code=404, detail="final_report.json not found. Call /aggregate first.")
+
+    final_report = _read_json(fr_path)
+    if not final_report.get("question_breakdown"):
+        raise HTTPException(status_code=412, detail="Aggregate step must run before analytics. Call /aggregate/{id} first.")
+
+    scores = final_report.get("scores", {})
+    parsed_resume = _read_json(session_dir / "parsed_resume.json") if (session_dir / "parsed_resume.json").exists() else {}
+    resume_skills = [str(s).strip().lower() for s in parsed_resume.get("skills", []) if str(s).strip()]
+    candidate_name, job_role, expertise_level = _load_candidate_context(session_dir, parsed_resume)
+
+    skills_analysis, skill_followups, strengths, concerns, weak_areas, not_assessed = _build_skills_analysis(
+        scores, resume_skills, set(final_report.get("needs_human_questions", []))
+    )
+    followup_analysis, answer_quality = _compute_followup_and_quality(scores, skill_followups)
+    recommendations = _build_template_recommendations(
+        weak_areas, not_assessed, expertise_level, final_report.get("filler_word_summary", {}), final_report.get("posture_summary", {})
+    )
+    question_breakdown = final_report.get("question_breakdown", [])
     llm_suggestions = _llm_generate_suggestions(
         candidate_name=candidate_name,
         job_role=job_role,
@@ -355,7 +322,6 @@ async def generate_analytics(session_id: str):
         not_assessed=not_assessed,
         skills_analysis=skills_analysis,
     )
-    final_recommendations = llm_suggestions if llm_suggestions else recommendations
 
     reviewer_summary = {
         "overall": (
@@ -365,25 +331,9 @@ async def generate_analytics(session_id: str):
         ),
         "strengths": strengths[:8],
         "concerns": concerns[:8] if concerns else ["No major weak areas among assessed skills."],
-        "recommendation": final_recommendations,
+        "recommendation": llm_suggestions if llm_suggestions else recommendations,
     }
-
-    final_score = final_report.get("final_score", 0)
-    if final_score >= 8:
-        level = "MID-SENIOR"
-    elif final_score >= 6.5:
-        level = "JUNIOR-MID"
-    else:
-        level = "ENTRY"
-
-    readiness_index = {
-        "level": level,
-        "confidence": round(min(1.0, final_score / 10), 2),
-        "risk": "HIGH" if final_report.get("needs_human_review") else "LOW",
-        "interview_quality": (
-            "EXCELLENT" if final_score >= 8 else "GOOD" if final_score >= 6.5 else "WEAK"
-        ),
-    }
+    readiness_index = _build_readiness_index(final_report.get("final_score", 0), bool(final_report.get("needs_human_review")))
 
     analytics_report = {
         "session_id": session_id,
@@ -397,12 +347,7 @@ async def generate_analytics(session_id: str):
         "reviewer_summary": reviewer_summary,
         "readiness_index": readiness_index,
     }
-
     out_path = session_dir / "analytics_report.json"
     out_path.write_text(json.dumps(analytics_report, indent=2), encoding="utf-8")
 
-    return {
-        "status": "ok",
-        "analytics_path": str(out_path),
-        "readiness_level": readiness_index["level"],
-    }
+    return {"status": "ok", "analytics_path": str(out_path), "readiness_level": readiness_index["level"]}
